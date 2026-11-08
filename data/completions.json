@@ -6,12 +6,16 @@
     "implementation", "in", "inherited", "interface", "is", "label", "loop", "mod",
     "new", "nil", "not", "of", "on", "or", "procedure", "program", "record", "repeat",
     "set", "shl", "shr", "then", "to", "try", "type", "unit", "until", "uses", "var",
-    "while", "with", "xor", "true", "false"
+    "while", "with", "xor", "true", "false", "lock", "yield", "params", "out", "ref"
   ],
   "types": [
     "integer", "real", "boolean", "char", "string", "byte", "word", "longint", "int64",
     "uint64", "shortint", "smallint", "longword", "cardinal", "double", "single",
-    "extended", "BigInteger", "text", "pointer"
+    "extended", "BigInteger", "text", "pointer", "IntPtr", "UIntPtr", "object",
+    "List", "Dictionary", "HashSet", "Queue", "Stack", "Tuple", "ValueTuple",
+    "Exception", "Math", "Console", "File", "Directory", "Path", "FileInfo",
+    "DirectoryInfo", "StreamReader", "StreamWriter", "FileStream", "Regex",
+    "DateTime", "TimeSpan", "StringBuilder", "Enumerable"
   ],
   "functions": [
     ["writeln", "writeln(...)", "writeln($0)"],
@@ -85,7 +89,71 @@
     ["close", "close(f)", "close($0)"],
     ["eof", "eof(f)", "eof($0)"],
     ["halt", "halt", "halt"],
-    ["sleep", "sleep(ms)", "sleep($0)"]
+    ["sleep", "sleep(ms)", "sleep($0)"],
+
+    ["where", "Where(predicate)", "Where($0)"],
+    ["select", "Select(selector)", "Select($0)"],
+    ["orderby", "OrderBy(keySelector)", "OrderBy($0)"],
+    ["thenby", "ThenBy(keySelector)", "ThenBy($0)"],
+    ["groupby", "GroupBy(keySelector)", "GroupBy($0)"],
+    ["any", "Any(predicate)", "Any($0)"],
+    ["all", "All(predicate)", "All($0)"],
+    ["count", "Count(predicate)", "Count($0)"],
+    ["first", "First(predicate)", "First($0)"],
+    ["firstordefault", "FirstOrDefault(predicate)", "FirstOrDefault($0)"],
+    ["last", "Last(predicate)", "Last($0)"],
+    ["single", "Single(predicate)", "Single($0)"],
+    ["tolist", "ToList()", "ToList()"],
+    ["toarray", "ToArray()", "ToArray()"],
+    ["distinct", "Distinct()", "Distinct()"],
+    ["skip", "Skip(n)", "Skip($0)"],
+    ["take", "Take(n)", "Take($0)"],
+    ["sum", "Sum()", "Sum()"],
+    ["average", "Average()", "Average()"],
+    ["aggregate", "Aggregate(seed, func)", "Aggregate($0)"],
+
+    ["list", "List<T>()", "List<$0>()"],
+    ["dictionary", "Dictionary<K,V>()", "Dictionary<$0, $0>()"],
+    ["hashset", "HashSet<T>()", "HashSet<$0>()"],
+    ["queue", "Queue<T>()", "Queue<$0>()"],
+    ["stack", "Stack<T>()", "Stack<$0>()"],
+    ["add", "Add(item)", "Add($0)"],
+    ["remove", "Remove(item)", "Remove($0)"],
+    ["contains", "Contains(item)", "Contains($0)"],
+    ["trygetvalue", "TryGetValue(key, out value)", "TryGetValue($0, out var value)"],
+    ["keys", "Keys", "Keys"],
+    ["values", "Values", "Values"],
+
+    ["readalltext", "File.ReadAllText(path)", "File.ReadAllText($0)"],
+    ["writealltext", "File.WriteAllText(path, text)", "File.WriteAllText($0, $0)"],
+    ["exists", "File.Exists(path) / Directory.Exists(path)", "File.Exists($0)"],
+    ["getfiles", "Directory.GetFiles(path)", "Directory.GetFiles($0)"],
+    ["getdirectories", "Directory.GetDirectories(path)", "Directory.GetDirectories($0)"],
+    ["combine", "Path.Combine(a, b)", "Path.Combine($0, $0)"],
+    ["getfilename", "Path.GetFileName(path)", "Path.GetFileName($0)"],
+    ["getextension", "Path.GetExtension(path)", "Path.GetExtension($0)"],
+
+    ["console.writeline", "Console.WriteLine(...)", "Console.WriteLine($0)"],
+    ["console.readline", "Console.ReadLine()", "Console.ReadLine()"],
+    ["console.clear", "Console.Clear()", "Console.Clear()"],
+    ["console.foregroundcolor", "Console.ForegroundColor", "Console.ForegroundColor"],
+    ["console.backgroundcolor", "Console.BackgroundColor", "Console.BackgroundColor"],
+
+    ["datetime.now", "DateTime.Now", "DateTime.Now"],
+    ["datetime.utcnow", "DateTime.UtcNow", "DateTime.UtcNow"],
+    ["timespan", "TimeSpan.FromSeconds(n)", "TimeSpan.FromSeconds($0)"],
+    ["string.join", "string.Join(sep, items)", "string.Join($0, $0)"],
+    ["string.format", "string.Format(fmt, args)", "string.Format($0, $0)"],
+    ["string.isnullorempty", "string.IsNullOrEmpty(s)", "string.IsNullOrEmpty($0)"],
+    ["string.split", "s.Split(sep)", "Split($0)"],
+    ["string.replace", "s.Replace(old, new)", "Replace($0, $0)"],
+    ["string.startswith", "s.StartsWith(prefix)", "StartsWith($0)"],
+    ["string.endswith", "s.EndsWith(suffix)", "EndsWith($0)"],
+    ["string.tolower", "s.ToLower()", "ToLower()"],
+    ["string.toupper", "s.ToUpper()", "ToUpper()"],
+    ["string.substring", "s.Substring(start, len)", "Substring($0, $0)"],
+    ["string.indexof", "s.IndexOf(sub)", "IndexOf($0)"],
+    ["string.contains", "s.Contains(sub)", "Contains($0)"]
   ],
   "snippets": [
     {"trigger": "for", "label": "for … do", "code": "for var i := 1 to $0 do\n\tbegin\n\t\n\tend;"},
@@ -102,6 +170,11 @@
     {"trigger": "var", "label": "var block", "code": "var\n\t$0: integer;"},
     {"trigger": "try", "label": "try … except", "code": "try\n\t$0\nexcept\n\ton e: Exception do\n\t\twriteln(e.Message);\nend;"},
     {"trigger": "writeln", "label": "writeln('…')", "code": "writeln('$0');"},
-    {"trigger": "readln", "label": "readln(var)", "code": "readln($0);"}
+    {"trigger": "readln", "label": "readln(var)", "code": "readln($0);"},
+    {"trigger": "class", "label": "class … end", "code": "type\n  $0 = class\n  private\n    \n  public\n    constructor Create();\n    begin\n      \n    end;\n  end;"},
+    {"trigger": "record", "label": "record … end", "code": "type\n  $0 = record\n    \n  end;"},
+    {"trigger": "unit", "label": "unit … end", "code": "unit $0;\n\ninterface\n\nimplementation\n\nend."},
+    {"trigger": "lambda", "label": "x -> …", "code": "x -> $0"},
+    {"trigger": "linq", "label": "LINQ chain", "code": "$0.Where(x -> x > 0).Select(x -> x * 2).ToList()"}
   ]
 }

@@ -13,6 +13,7 @@ from textual.widgets import Button, Footer, Header, Label, RichLog
 from . import files, runner, templates, themes
 from .completions import CompletionEngine
 from .editor import CompletionPopup, make_editor
+from .errors import parse_output
 from .i18n import tr
 from .paths import COMPILER_FILE, SETTINGS_PATH, candidate_share_dirs
 from .commands import SettingsCommands
@@ -401,7 +402,6 @@ class PascalTUI(App):
                   compiler=self.compiler_path, projects=self.projects_dir, config=str(SETTINGS_PATH))
 
     def _tab_label(self, path: str) -> str:
-        """Подпись вкладки: имя файла; если такое имя уже открыто — путь от папки проектов."""
         base = os.path.basename(path)
         same = [p for p in self.tabs.open_paths() if os.path.basename(p) == base and os.path.abspath(p) != os.path.abspath(path)]
         if same:
@@ -409,7 +409,6 @@ class PascalTUI(App):
         return base
 
     def save_current_file(self, notify: bool = False) -> bool:
-        """Сохраняет открытую вкладку в её собственный файл (а не в «последний открытый»)."""
         ed = self.editor
         path = self.tabs.active_path() if hasattr(self, "tabs") else None
         if not ed or not path:
@@ -424,7 +423,6 @@ class PascalTUI(App):
         return True
 
     def save_all_files(self) -> bool:
-        """Сохраняет все открытые вкладки (модули в соседних вкладках нужны компилятору)."""
         ok = True
         for path, ed in self.tabs.open_editors():
             err = files.write_text(path, ed.text)
@@ -476,14 +474,12 @@ class PascalTUI(App):
     def action_close_tab(self) -> None:
         if not hasattr(self, "tabs") or not self.tabs.active:
             return
-        if len(self.tabs.open_paths()) <= 1:  # последнюю вкладку не закрываем — редактор не должен остаться пустым
+        if len(self.tabs.open_paths()) <= 1:
             return
-        self.save_current_file()  # правки не теряем
+        self.save_current_file()
         self.tabs.close_file_tab(self.tabs.active)
-        # current_file обновится в on_tabbed_content_tab_activated, когда Textual выберет соседнюю вкладку
 
     def on_tabbed_content_tab_activated(self, event) -> None:
-        """Переключили вкладку (в том числе нажатием): current_file должен совпасть с ней."""
         path = self.tabs.active_path() if hasattr(self, "tabs") else None
         if not path or path == self.current_file:
             return
@@ -491,7 +487,7 @@ class PascalTUI(App):
         try:
             self._remember_last_file()
             self._refresh_static_labels()
-        except Exception:  # noqa: BLE001 — экран ещё не готов (первая вкладка при запуске)
+        except Exception:
             pass
 
     def action_open_menu(self, new_tab: bool = False) -> None:
@@ -622,9 +618,9 @@ class PascalTUI(App):
         else:
             self._log("log_deleted", name=name)
             was_current = is_inside(self.current_file, target)
-            self.tabs.close_under(target)  # иначе вкладка «воскресит» удалённый файл при сохранении
+            self.tabs.close_under(target)
             if not self.tabs.open_paths():
-                remaining = files.all_project_files(self.projects_dir) if hasattr(files, "all_project_files") else files.project_files(self.projects_dir)
+                remaining = files.project_files(self.projects_dir)
                 if remaining:
                     self.open_file(remaining[0], new_tab=True)
                 else:
@@ -652,7 +648,7 @@ class PascalTUI(App):
                 self._log("log_renamed", old=old, new=os.path.basename(path))
                 was_current = is_inside(self.current_file, old_abs)
                 tail = os.path.relpath(self.current_file, old_abs) if was_current else None
-                self.tabs.close_under(old_abs)  # вкладки со старыми путями закрываем (файлы уже сохранены)
+                self.tabs.close_under(old_abs)
                 if was_current:
                     target = path if tail == "." else os.path.join(path, tail)
                     self.open_file(os.path.relpath(target, self.projects_dir), new_tab=True)
@@ -722,11 +718,20 @@ class PascalTUI(App):
                 return
             if not res.ok:
                 self._log("log_compile_err")
+                if self.editor:
+                    diags = parse_output((res.stdout or "") + "\n" + (res.stderr or ""))
+                    if diags:
+                        self.editor.set_diagnostics(diags)
+                        first = next((d for d in diags if d.line is not None), None)
+                        if first:
+                            self.editor.goto_line(first.line, first.col or 1)
                 if res.stdout:
                     self.log_box.write(res.stdout)
                 if res.stderr:
                     self.log_box.write(res.stderr)
                 return
+            if self.editor:
+                self.editor.clear_diagnostics()
             exe = runner.exe_path(source)
             self._log("log_compiled_ok")
             if self.use_dotnet:

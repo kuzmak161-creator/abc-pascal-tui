@@ -340,6 +340,12 @@ class TabsTests(unittest.TestCase):
         self.assertFalse(self.T.is_inside("/p/ab/b.pas", "/p/a"))
 
 
+class ThemeStylesTests(unittest.TestCase):
+    def test_returns_name_even_if_textual_api_differs(self):
+        ed = make("x", (0, 0))
+        self.assertIsInstance(ed._with_pascal_styles("vscode_dark"), str)
+
+
 class ImportTests(unittest.TestCase):
     def test_all_ui_modules_import(self):
         from pascaltui import app  # noqa: F401

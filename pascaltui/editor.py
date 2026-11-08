@@ -55,6 +55,7 @@ class CodeEditor(TextArea):
         self._s: dict = dict(settings)
         self._hl_sets = engine.word_sets()
         self._hl_broken = False
+        self._diagnostics: list = []
 
         super().__init__(
             text,
@@ -83,6 +84,34 @@ class CodeEditor(TextArea):
     def unit(self) -> str:
         return " " * int(self._s.get("tab_width", 2))
 
+    # ------------------------------------------------------
+    # Диагностика (ошибки компиляции)
+    # ------------------------------------------------------
+    def set_diagnostics(self, diags: list) -> None:
+        """Устанавливает список ошибок компиляции и перерисовывает."""
+        self._diagnostics = list(diags)
+        self._rehighlight()
+
+    def clear_diagnostics(self) -> None:
+        """Сбрасывает ошибки (например, при правке кода)."""
+        if self._diagnostics:
+            self._diagnostics = []
+            self._rehighlight()
+
+    def goto_line(self, line: int, col: int = 1) -> None:
+        """Перемещает курсор на указанную строку (1-based) и колонку."""
+        if line < 1:
+            return
+        row = min(line - 1, self.document.line_count - 1)
+        text_line = self.document.get_line(row)
+        col_idx = max(0, min(col - 1, len(text_line)))
+        self.move_cursor((row, col_idx))
+        try:
+            self.scroll_cursor_visible()
+        except Exception:
+            pass
+        self.focus()
+
     def apply_settings(self, settings: dict, editor_theme: str = "css") -> None:
         self._s = dict(settings)
         self.show_line_numbers = bool(settings.get("show_line_numbers", True))
@@ -90,13 +119,8 @@ class CodeEditor(TextArea):
         self.tab_behavior = "indent" if settings.get("tab_inserts_indent", True) else "focus"
         self.indent_width = int(settings.get("tab_width", 2))
         
-        if editor_theme == "css":
-            try:
-                self._register_pascal_theme()
-                editor_theme = "pascal-css"
-            except Exception:
-                pass
-                
+        editor_theme = self._with_pascal_styles(editor_theme)
+
         try:
             self.theme = editor_theme
         except Exception:
@@ -106,23 +130,40 @@ class CodeEditor(TextArea):
             self.hide_popup()
         self._rehighlight()
 
-    def _register_pascal_theme(self):
-        from dataclasses import replace
-        from rich.style import Style
-        from textual.widgets.text_area import TextAreaTheme
+    def _with_pascal_styles(self, name: str) -> str:
+        """Копия встроенной темы редактора с нашими стилями (в первую очередь "error").
 
-        base = TextAreaTheme.get_builtin_theme("css")
-        styles = dict(base.syntax_styles)
-        styles.setdefault("keyword", Style(color="#b05ac8", bold=True))
-        styles.setdefault("type", Style(color="#2f9e9e"))
-        styles.setdefault("string", Style(color="#5a9e3c"))
-        styles.setdefault("comment", Style(color="#7a8a99", italic=True))
-        styles.setdefault("number", Style(color="#c27c2c"))
-        styles.setdefault("function.call", Style(color="#3a8fd8"))
-        styles.setdefault("boolean", Style(color="#c27c2c", bold=True))
-        
-        new_theme = replace(base, name="pascal-css", syntax_styles=styles)
-        self.register_theme(new_theme)
+        В готовых темах (vscode_dark, monokai, ...) стиля "error" может не быть — тогда
+        подсвеченная ошибка остаётся невидимой. Возвращает имя зарегистрированной копии
+        или исходное имя, если сделать копию не удалось.
+        """
+        try:
+            from dataclasses import replace
+
+            from rich.style import Style
+            from textual.widgets.text_area import TextAreaTheme
+
+            base = TextAreaTheme.get_builtin_theme(name)
+            if base is None:  # своя/неизвестная тема — не трогаем
+                return name
+            styles = dict(base.syntax_styles)
+            extra = {
+                "keyword": Style(color="#b05ac8", bold=True),
+                "type": Style(color="#2f9e9e"),
+                "string": Style(color="#5a9e3c"),
+                "comment": Style(color="#7a8a99", italic=True),
+                "number": Style(color="#c27c2c"),
+                "function.call": Style(color="#3a8fd8"),
+                "boolean": Style(color="#c27c2c", bold=True),
+                "error": Style(color="#ff5555", bold=True, underline=True),
+            }
+            for key, style in extra.items():
+                styles.setdefault(key, style)
+            new_name = f"{name}-pascal"
+            self.register_theme(replace(base, name=new_name, syntax_styles=styles))
+            return new_name
+        except Exception:
+            return name
 
     def _build_highlight_map(self) -> None:
         """Заполняем штатный _highlights Textual нашими спанами."""
@@ -131,7 +172,7 @@ class CodeEditor(TextArea):
         
         if not settings.get("syntax_highlight", True) or hl_broken:
             try:
-                self._highlights.clear()  # иначе после выключения остаются старые цвета
+                self._highlights.clear()
             except Exception:
                 pass
             return
@@ -144,20 +185,62 @@ class CodeEditor(TextArea):
                 
             lines = self.text.split("\n")
             spans_per_line = tokenize(lines, hl_sets)
+            
+            # Строим карту подсветки, но НЕ добавляем пересекающиеся спаны
             for row, spans in enumerate(spans_per_line):
                 if spans:
-                    # Textual хранит позиции подсветки в байтах UTF-8 (как tree-sitter)
                     self._highlights[row] = list(to_byte_offsets(lines[row], spans))
+
+            # Ошибки: заменяем обычный спан на "error" ТОЛЬКО на участке ошибки,
+            # не пересекаясь с остальными (Textual 8.2.8 не умеет накладывать).
+            for d in getattr(self, "_diagnostics", []):
+                if d.line is None or d.line < 1 or d.line > len(lines):
+                    continue
+                row = d.line - 1
+                line = lines[row]
+                if not line:
+                    continue
+                
+                # Определяем участок ошибки
+                if d.col is not None and 0 < d.col <= len(line):
+                    start = d.col - 1
+                else:
+                    start = 0
+                end = len(line)
+                
+                if start >= end:
+                    continue
+                
+                # Превращаем в байты
+                byte_start, byte_end, _ = to_byte_offsets(line, [(start, end, "")])[0]
+                
+                # Заменяем обычные спаны: на участке ошибки ставим "error",
+                # остальные оставляем как есть.
+                old_spans = self._highlights.get(row, [])
+                new_spans: list[tuple[int, int, str]] = []
+                inserted = False
+                for s, e, kind in old_spans:
+                    if e <= byte_start or s >= byte_end:
+                        # спан вне ошибки — оставляем как есть
+                        new_spans.append((s, e, kind))
+                    else:
+                        # спан пересекается с ошибкой — режем
+                        if s < byte_start:
+                            new_spans.append((s, byte_start, kind))
+                        if not inserted:
+                            new_spans.append((byte_start, byte_end, "error"))
+                            inserted = True
+                        if e > byte_end:
+                            new_spans.append((byte_end, e, kind))
+                if not inserted:
+                    new_spans.append((byte_start, byte_end, "error"))
+                
+                new_spans.sort(key=lambda x: x[0])
+                self._highlights[row] = new_spans
         except Exception:
             self._hl_broken = True
 
     def _clear_render_caches(self) -> None:
-        """Сбрасывает кэши отрисованных строк Textual.
-
-        Иначе после правки текста на экране могут остаться «призраки» старых строк:
-        подсвеченные части обновляются, а неподсвеченные берутся из кэша.
-        Ищем кэши по типу, а не по имени: внутренние имена меняются между версиями Textual.
-        """
         for value in list(vars(self).values()):
             if type(value).__name__ in ("LRUCache", "FIFOCache"):
                 try:
@@ -174,13 +257,14 @@ class CodeEditor(TextArea):
             self._build_highlight_map()
             self._clear_render_caches()
             self.refresh()
-            self.call_after_refresh(self._repaint)  # вторая перерисовка, когда Textual закончил правку
+            self.call_after_refresh(self._repaint)
         except Exception:
             pass
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         self._rehighlight()
         self._schedule_refresh()
+        self.clear_diagnostics()
 
     def _popup_open(self) -> bool:
         return bool(self._popup is not None and self._popup.display)
