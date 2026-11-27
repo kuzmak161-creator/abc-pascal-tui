@@ -26,6 +26,7 @@ from .screens import (
     RunScreen,
     ThemesScreen,
 )
+from .screens.search_bar import SearchBar
 from .screens.tabs import EditorTabs, TabBar, is_inside
 from .settings import load_settings, runtime_config, sanitize, save_settings
 
@@ -39,6 +40,7 @@ def make_bindings(lang: str) -> list[Binding]:
         Binding("ctrl+r", "run", tr(lang, "footer_run"), key_display="^R"),
         Binding("ctrl+s", "save", tr(lang, "footer_save"), key_display="^S"),
         Binding("ctrl+w", "close_tab", tr(lang, "close_tab"), key_display="^W"),
+        Binding("ctrl+f", "find", tr(lang, "footer_find"), key_display="^F", priority=True),
         Binding("f2", "settings", tr(lang, "footer_settings"), key_display="F2"),
         Binding("q", "quit", "", show=False),
         Binding("o", "open_menu", "", show=False),
@@ -138,6 +140,8 @@ class PascalTUI(App):
                 yield self.tabs
                 self.popup = CompletionPopup(id="completion_popup")
                 yield self.popup
+                self.search_bar = SearchBar(lambda: self.editor, lambda: self.lang, id="search_bar")
+                yield self.search_bar
             with Horizontal(id="buttons_container"):
                 n = len(files.project_files(self.projects_dir))
                 yield Button(self._t("btn_projects", n=n), variant="primary", id="open_menu_btn")
@@ -470,6 +474,12 @@ class PascalTUI(App):
         if self.settings.get("save_on_quit", True):
             self.save_all_files()
         self.exit()
+
+    def action_find(self) -> None:
+        """Ctrl+F: открыть панель поиска (выделенное слово подставляется само)."""
+        if len(self.screen_stack) > 1 or not hasattr(self, "search_bar"):
+            return
+        self.search_bar.open()
 
     def action_close_tab(self) -> None:
         if not hasattr(self, "tabs") or not self.tabs.active:

@@ -59,6 +59,25 @@ class TabBar(Horizontal):
 class EditorTabs(TabbedContent):
     """Обёртка над TabbedContent, управляющая редакторами по полному пути файла."""
 
+    # TabbedContent по умолчанию имеет высоту «по содержимому», и редактор растёт на всю длину файла,
+    # выталкивая за экран панель подсказок и строку поиска, которые стоят ниже. Поэтому вся цепочка
+    # (вкладки -> переключатель -> панель -> редактор) занимает ровно оставшееся место.
+    DEFAULT_CSS = """
+    EditorTabs {
+        height: 1fr;
+    }
+    EditorTabs ContentSwitcher {
+        height: 1fr;
+    }
+    EditorTabs TabPane {
+        height: 1fr;
+        padding: 0;
+    }
+    EditorTabs CodeEditor {
+        height: 1fr;
+    }
+    """
+
     def __init__(self, engine: CompletionEngine, settings: dict, **kwargs):
         super().__init__(**kwargs)
         self.engine = engine

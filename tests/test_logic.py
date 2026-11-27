@@ -110,6 +110,27 @@ class HighlightTests(unittest.TestCase):
         got = self.kinds("x1 := 5")
         self.assertEqual([t for t, k in got if k == "number"], ["5"])
 
+    def test_overlays_split_and_replace(self):
+        base = [(0, 5, "keyword"), (6, 12, "string")]
+        got = H.apply_overlays(base, [(3, 8, "search")])
+        self.assertEqual(got, [(0, 3, "keyword"), (3, 8, "search"), (8, 12, "string")])
+
+    def test_overlays_inside_one_span_and_no_overlap_result(self):
+        got = H.apply_overlays([(0, 10, "comment")], [(2, 4, "search"), (6, 8, "search.current")])
+        self.assertEqual(got, [(0, 2, "comment"), (2, 4, "search"), (4, 6, "comment"),
+                               (6, 8, "search.current"), (8, 10, "comment")])
+        for (a1, b1, _), (a2, b2, _) in zip(got, got[1:]):
+            self.assertLessEqual(b1, a2)
+
+    def test_overlays_on_empty_base_and_empty_overlays(self):
+        self.assertEqual(H.apply_overlays([], [(1, 3, "error")]), [(1, 3, "error")])
+        base = [(0, 3, "keyword")]
+        self.assertEqual(H.apply_overlays(base, []), base)
+
+    def test_overlays_untouched_spans_keep_kind(self):
+        got = H.apply_overlays([(0, 2, "keyword"), (5, 7, "type")], [(3, 4, "search")])
+        self.assertEqual(got, [(0, 2, "keyword"), (3, 4, "search"), (5, 7, "type")])
+
     def test_unterminated_string_to_eol(self):
         got = self.kinds("x := 'abc")
         self.assertFalse(any(k == "string" for _, k in got))  # незакрытая строка — без подсветки

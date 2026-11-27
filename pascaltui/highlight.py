@@ -120,3 +120,33 @@ def to_byte_offsets(line: str, spans):
     for ch in line:
         prefix.append(prefix[-1] + len(ch.encode("utf-8")))
     return [(prefix[a], prefix[b], kind) for a, b, kind in spans]
+
+
+def apply_overlays(spans, overlays):
+    """Накладывает overlays (начало, конец, вид) поверх spans: на пересечении побеждает overlay.
+
+    Позиции в одних и тех же единицах (символы или байты); внутри каждого списка спаны
+    идут по возрастанию и не пересекаются. Результат отсортирован и без пересечений.
+    """
+    if not overlays:
+        return list(spans)
+    result = []
+    for start, end, kind in spans:
+        pieces = [(start, end)]
+        for o_start, o_end, _ in overlays:
+            if o_end <= start or o_start >= end:
+                continue
+            cut = []
+            for a, b in pieces:
+                if o_end <= a or o_start >= b:
+                    cut.append((a, b))
+                    continue
+                if a < o_start:
+                    cut.append((a, o_start))
+                if o_end < b:
+                    cut.append((o_end, b))
+            pieces = cut
+        result.extend((a, b, kind) for a, b in pieces)
+    result.extend(overlays)
+    result.sort(key=lambda t: (t[0], t[1]))
+    return result

@@ -158,5 +158,9 @@
 "log_dir_deleted": "[Deleted folder: {name}]\n",
 "log_dir_renamed": "[Renamed folder: {old} → {new}]\n",
 "log_dir_copied": "[Copied folder: {old} → {new}]\n",
-"close_tab": "Close tab"
+"close_tab": "Close tab",
+"footer_find": "Find",
+"search_ph": "🔍 Find in file...",
+"search_none": "No matches",
+"search_count": "{i}/{n}"
 }

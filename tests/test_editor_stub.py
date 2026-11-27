@@ -346,6 +346,136 @@ class ThemeStylesTests(unittest.TestCase):
         self.assertIsInstance(ed._with_pascal_styles("vscode_dark"), str)
 
 
+class SearchBarLogicTests(unittest.TestCase):
+    """Панель поиска на заглушке: выбор позиции старта, выделение найденного, текст счётчика."""
+
+    def setUp(self):
+        from pascaltui.screens import search_bar as SB
+
+        class Doc:
+            def __init__(self, lines):
+                self.lines = lines
+                self.line_count = len(lines)
+
+            def get_line(self, i):
+                return self.lines[i]
+
+        class Sel:
+            def __init__(self, start, end):
+                self.start, self.end = start, end
+
+        class Ed:
+            def __init__(self, lines):
+                self.document = Doc(lines)
+                self.selection = Sel((0, 0), (0, 0))
+                self.selected_text = ""
+
+            def move_cursor(self, loc, select=False):
+                if select:
+                    self.selection = Sel(self.selection.start, tuple(loc))
+                else:
+                    self.selection = Sel(tuple(loc), tuple(loc))
+
+            def scroll_cursor_visible(self):
+                pass
+
+            def focus(self):
+                pass
+
+            def set_search_matches(self, matches, current=None):
+                self.matches, self.current = list(matches), current
+
+            def clear_search_matches(self):
+                self.matches, self.current = [], None
+
+        class Field:
+            value = ""
+
+        class Status:
+            text = ""
+
+        bar = SB.SearchBar.__new__(SB.SearchBar)
+        self.ed = Ed(["a tmp b", "tmp tmp", "end"])
+        bar._get_editor = lambda: self.ed
+        bar._get_lang = lambda: "en"
+        self.field, self.status = Field(), Status()
+        bar.query_one = lambda sel, *a: self.field if sel == "#search_query" else self
+        self.update_calls = []
+        self.update = lambda text: self.update_calls.append(text)  # Label.update
+        self.bar = bar
+
+    def search(self, query, **kw):
+        self.field.value = query
+        self.bar._run(**kw)
+        return self.ed.selection
+
+    def test_first_match_selected_and_counted(self):
+        sel = self.search("tmp", from_start=True)
+        self.assertEqual((sel.start, sel.end), ((0, 2), (0, 5)))
+        self.assertEqual(self.update_calls[-1], "1/3")
+
+    def test_next_and_prev_walk(self):
+        self.search("tmp", from_start=True)
+        sel = self.search("tmp", forward=True)
+        self.assertEqual((sel.start, sel.end), ((1, 0), (1, 3)))
+        sel = self.search("tmp", forward=True)
+        self.assertEqual(sel.start, (1, 4))
+        sel = self.search("tmp", forward=False)
+        self.assertEqual(sel.start, (1, 0))
+        self.assertEqual(self.update_calls[-1], "2/3")
+
+    def test_typing_more_letters_stays_on_current_match(self):
+        self.search("t", from_start=True)
+        sel = self.search("tm", from_start=True)
+        self.assertEqual(sel.start, (0, 2))       # не прыгаем дальше, пока набираем
+
+    def test_no_match_message_and_selection_unchanged(self):
+        before = self.ed.selection
+        self.search("zzz", from_start=True)
+        self.assertEqual(self.update_calls[-1], "No matches")
+        self.assertIs(self.ed.selection, before)
+
+    def test_all_matches_and_current_are_pushed_to_editor(self):
+        self.search("tmp", from_start=True)
+        self.assertEqual(self.ed.matches, [(0, 2, 5), (1, 0, 3), (1, 4, 7)])
+        self.assertEqual(self.ed.current, (0, 2, 5))
+        self.search("tmp", forward=True)
+        self.assertEqual(self.ed.current, (1, 0, 3))
+
+    def test_no_match_clears_highlight(self):
+        self.search("tmp", from_start=True)
+        self.search("zzz", from_start=True)
+        self.assertEqual(self.ed.matches, [])
+
+    def test_empty_query_clears_status(self):
+        self.search("", from_start=True)
+        self.assertEqual(self.update_calls[-1], "")
+
+
+class OverlayCollectTests(unittest.TestCase):
+    def test_errors_and_search_layers(self):
+        class Diag:
+            line, col = 2, 3
+
+        ed = make("x", (0, 0))
+        ed._diagnostics = [Diag()]
+        ed._search_matches = [(0, 0, 3), (1, 4, 7), (9, 0, 1)]   # последнее — за пределами текста
+        ed._search_current = (1, 4, 7)
+        lines = ["tmp a", "var tmp := 1;", "end"]
+        got = ed._collect_overlays(lines)
+        self.assertEqual(got[0]["search"], [(0, 3, "search")])
+        self.assertEqual(got[1]["search"], [(4, 7, "search.current")])
+        self.assertEqual(got[1]["diag"], [(2, 13, "error")])     # col 3 -> с индекса 2 до конца строки
+        self.assertNotIn(9, got)
+
+    def test_stale_search_ignored_after_edit(self):
+        ed = make("x", (0, 0))
+        ed._diagnostics = []
+        ed._search_matches = [(0, 0, 10)]     # текст стал короче
+        ed._search_current = None
+        self.assertEqual(ed._collect_overlays(["abc"]), {})
+
+
 class ImportTests(unittest.TestCase):
     def test_all_ui_modules_import(self):
         from pascaltui import app  # noqa: F401
@@ -356,10 +486,21 @@ class ImportTests(unittest.TestCase):
         from pascaltui.app import make_bindings
         ru = {b.key: b.description for b in make_bindings("ru") if b.show}
         en = {b.key: b.description for b in make_bindings("en") if b.show}
-        self.assertEqual(set(ru), {"ctrl+q", "ctrl+o", "ctrl+r", "ctrl+s", "ctrl+w", "f2"})
+        self.assertEqual(set(ru), {"ctrl+q", "ctrl+o", "ctrl+r", "ctrl+s", "ctrl+w", "ctrl+f", "f2"})
         for key in ru:
             self.assertTrue(ru[key] and en[key])
             self.assertNotEqual(ru[key], en[key], key)
+
+
+class LayoutCssTests(unittest.TestCase):
+    def test_editor_chain_fills_remaining_height(self):
+        from pascaltui.screens import tabs as T
+
+        css = T.EditorTabs.DEFAULT_CSS
+        for selector in ("EditorTabs {", "EditorTabs ContentSwitcher {", "EditorTabs TabPane {", "EditorTabs CodeEditor {"):
+            block = css[css.index(selector):]
+            block = block[: block.index("}")]
+            self.assertIn("height: 1fr", block, selector)   # иначе панель подсказок и поиск уезжают за экран
 
 
 if __name__ == "__main__":

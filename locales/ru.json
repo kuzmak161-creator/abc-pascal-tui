@@ -158,5 +158,9 @@
 "log_dir_deleted": "[Удалена папка: {name}]\n",
 "log_dir_renamed": "[Переименована папка: {old} → {new}]\n",
 "log_dir_copied": "[Скопирована папка: {old} → {new}]\n",
-"close_tab": "Закрыть вкладку"
+"close_tab": "Закрыть вкладку",
+"footer_find": "Поиск",
+"search_ph": "🔍 Найти в файле...",
+"search_none": "Нет совпадений",
+"search_count": "{i}/{n}"
 }

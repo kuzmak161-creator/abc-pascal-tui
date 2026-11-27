@@ -19,7 +19,7 @@ from .completions import (
     opens_block,
     scan_context,
 )
-from .highlight import to_byte_offsets, tokenize
+from .highlight import apply_overlays, to_byte_offsets, tokenize
 
 PASTE_GAP = 0.02
 PASTE_HOLD = 0.3
@@ -56,6 +56,8 @@ class CodeEditor(TextArea):
         self._hl_sets = engine.word_sets()
         self._hl_broken = False
         self._diagnostics: list = []
+        self._search_matches: list = []   # [(строка, начало, конец)] все найденные
+        self._search_current = None       # (строка, начало, конец) текущее
 
         super().__init__(
             text,
@@ -156,6 +158,8 @@ class CodeEditor(TextArea):
                 "function.call": Style(color="#3a8fd8"),
                 "boolean": Style(color="#c27c2c", bold=True),
                 "error": Style(color="#ff5555", bold=True, underline=True),
+                "search": Style(color="#000000", bgcolor="#e5c07b"),
+                "search.current": Style(color="#000000", bgcolor="#ff9e3b", bold=True),
             }
             for key, style in extra.items():
                 styles.setdefault(key, style)
@@ -165,80 +169,73 @@ class CodeEditor(TextArea):
         except Exception:
             return name
 
+    def _collect_overlays(self, lines: list[str]) -> dict[int, dict[str, list]]:
+        """Накладываемые подсветки по строкам (позиции в символах): ошибки компиляции и результаты поиска."""
+        result: dict[int, dict[str, list]] = {}
+        for d in getattr(self, "_diagnostics", []):
+            if d.line is None or d.line < 1 or d.line > len(lines):
+                continue
+            row = d.line - 1
+            line = lines[row]
+            if not line:
+                continue
+            start = d.col - 1 if d.col is not None and 0 < d.col <= len(line) else 0
+            if start < len(line):
+                result.setdefault(row, {}).setdefault("diag", []).append((start, len(line), "error"))
+        current = getattr(self, "_search_current", None)
+        for row, c1, c2 in getattr(self, "_search_matches", []):
+            if row >= len(lines) or c2 > len(lines[row]):
+                continue  # текст изменился, пока искали
+            kind = "search.current" if (row, c1, c2) == current else "search"
+            result.setdefault(row, {}).setdefault("search", []).append((c1, c2, kind))
+        return result
+
     def _build_highlight_map(self) -> None:
-        """Заполняем штатный _highlights Textual нашими спанами."""
+        """Заполняем штатный _highlights Textual: синтаксис + ошибки + найденное поиском.
+
+        Работает и при выключенной подсветке синтаксиса (тогда только ошибки и поиск).
+        """
         settings = getattr(self, "_s", {})
-        hl_broken = getattr(self, "_hl_broken", False)
-        
-        if not settings.get("syntax_highlight", True) or hl_broken:
-            try:
-                self._highlights.clear()
-            except Exception:
-                pass
-            return
-            
         try:
             self._highlights.clear()
+        except Exception:
+            pass
+        if getattr(self, "_hl_broken", False):
+            return
+        try:
             hl_sets = getattr(self, "_hl_sets", None)
-            if hl_sets is None:
-                return
-                
             lines = self.text.split("\n")
-            spans_per_line = tokenize(lines, hl_sets)
-            
-            # Строим карту подсветки, но НЕ добавляем пересекающиеся спаны
-            for row, spans in enumerate(spans_per_line):
+            if settings.get("syntax_highlight", True) and hl_sets is not None:
+                base = tokenize(lines, hl_sets)
+            else:
+                base = [[] for _ in lines]
+            overlays = self._collect_overlays(lines)
+            for row, spans in enumerate(base):
+                layers = overlays.get(row)
+                if layers:
+                    # порядок слоёв: сначала ошибка, поверх неё найденное
+                    for name in ("diag", "search"):
+                        if name in layers:
+                            spans = apply_overlays(spans, layers[name])
                 if spans:
                     self._highlights[row] = list(to_byte_offsets(lines[row], spans))
-
-            # Ошибки: заменяем обычный спан на "error" ТОЛЬКО на участке ошибки,
-            # не пересекаясь с остальными (Textual 8.2.8 не умеет накладывать).
-            for d in getattr(self, "_diagnostics", []):
-                if d.line is None or d.line < 1 or d.line > len(lines):
-                    continue
-                row = d.line - 1
-                line = lines[row]
-                if not line:
-                    continue
-                
-                # Определяем участок ошибки
-                if d.col is not None and 0 < d.col <= len(line):
-                    start = d.col - 1
-                else:
-                    start = 0
-                end = len(line)
-                
-                if start >= end:
-                    continue
-                
-                # Превращаем в байты
-                byte_start, byte_end, _ = to_byte_offsets(line, [(start, end, "")])[0]
-                
-                # Заменяем обычные спаны: на участке ошибки ставим "error",
-                # остальные оставляем как есть.
-                old_spans = self._highlights.get(row, [])
-                new_spans: list[tuple[int, int, str]] = []
-                inserted = False
-                for s, e, kind in old_spans:
-                    if e <= byte_start or s >= byte_end:
-                        # спан вне ошибки — оставляем как есть
-                        new_spans.append((s, e, kind))
-                    else:
-                        # спан пересекается с ошибкой — режем
-                        if s < byte_start:
-                            new_spans.append((s, byte_start, kind))
-                        if not inserted:
-                            new_spans.append((byte_start, byte_end, "error"))
-                            inserted = True
-                        if e > byte_end:
-                            new_spans.append((byte_end, e, kind))
-                if not inserted:
-                    new_spans.append((byte_start, byte_end, "error"))
-                
-                new_spans.sort(key=lambda x: x[0])
-                self._highlights[row] = new_spans
         except Exception:
             self._hl_broken = True
+
+    # ------------------------------------------------------
+    # подсветка найденного (Ctrl+F)
+    # ------------------------------------------------------
+    def set_search_matches(self, matches: list, current=None) -> None:
+        """Подсвечивает все совпадения; текущее — ярче."""
+        self._search_matches = list(matches)
+        self._search_current = current
+        self._rehighlight()
+
+    def clear_search_matches(self) -> None:
+        if self._search_matches or self._search_current:
+            self._search_matches = []
+            self._search_current = None
+            self._rehighlight()
 
     def _clear_render_caches(self) -> None:
         for value in list(vars(self).values()):
@@ -265,6 +262,7 @@ class CodeEditor(TextArea):
         self._rehighlight()
         self._schedule_refresh()
         self.clear_diagnostics()
+        self.clear_search_matches()
 
     def _popup_open(self) -> bool:
         return bool(self._popup is not None and self._popup.display)
